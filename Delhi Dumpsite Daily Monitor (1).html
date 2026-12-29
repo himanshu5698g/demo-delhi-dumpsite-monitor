@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Delhi Dumpsite Daily Monitor</title>
+<meta name="claude:search" content="A mobile-friendly pilot demo dashboard for daily landfill remediation at three Delhi dumpsites, using sample data. It shows net waste balance, trommel status, dispatch output and safety readings, with a supervisor entry form and CSV and PDF export.">
+<style>
+:root{--bg:#f4f5f3;--card:#fff;--ink:#17201c;--mut:#5d6964;--line:#e2e6e3;--acc:#14614a;--s1:#2a78d6;--s2:#eb6834;--s3:#1baf7a;--good:#0a7d32;--bad:#c22f2f;--warn:#8a5a00;--warnbg:#fff3d6}
+@media (prefers-color-scheme:dark){:root{--bg:#111312;--card:#1a1d1c;--ink:#eef2f0;--mut:#9fada6;--line:#2d3331;--acc:#5cc3a0;--s1:#3987e5;--s2:#d95926;--s3:#199e70;--good:#4cc472;--bad:#ff7b72;--warn:#f0c060;--warnbg:#332a12}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{max-width:960px;margin:auto;padding:14px}
+h1{font-size:21px;margin:0}h2{font-size:15px;margin:0 0 8px}
+.mut{color:var(--mut);font-size:13px}
+.banner{background:var(--warnbg);color:var(--warn);border-radius:8px;padding:8px 12px;font-size:13px;margin:10px 0;font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px;min-width:0}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}.grid>.card{margin:0}.grid{margin-bottom:12px}
+.tiles{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:12px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.tile b{display:block;font-size:23px}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:12px}
+button,select,input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 11px;min-height:40px}
+button{cursor:pointer}button[aria-pressed=true],button.pri{background:var(--acc);border-color:var(--acc);color:var(--card);font-weight:600}
+.good{color:var(--good)}.bad{color:var(--bad)}
+svg{display:block;width:100%;height:auto;touch-action:pan-y}svg text{fill:var(--mut);font-size:11px}
+.leg{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mut)}.leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+.read{font-size:13px;min-height:20px;margin-top:4px}
+table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}td:first-child,th:first-child{text-align:left}
+.scroll{overflow-x:auto}
+ul{margin:0;padding-left:18px}li{margin-bottom:4px}
+form{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}label{font-size:12px;color:var(--mut);display:grid;gap:3px}input{width:100%}
+summary{cursor:pointer;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Delhi Dumpsite Daily Monitor</h1>
+<div class="mut">Okhla · Bhalswa · Ghazipur — daily remediation snapshot</div>
+<div class="banner">PILOT DEMO · Daily figures are SAMPLE data, not real operations · Independent proposal, not an official MCD system</div>
+<div class="bar" id="tabs"></div>
+<div class="bar"><label>Day <select id="day"></select></label></div>
+<div class="card" id="anim"></div>
+<div id="view"></div>
+
+<details class="card"><summary>Supervisor end-of-day entry</summary>
+<p class="mut">In this demo, entries are saved only in this browser. They do not reach other phones.</p>
+<form id="f"></form><div class="read" id="msg" role="status"></div></details>
+
+<div class="card"><h2>Reports and data</h2>
+<div class="bar"><button id="csv">Export CSV (30 days)</button><button id="pdf">PDF daily summary</button></div>
+<div class="bar" style="margin:8px 0 0"><button id="reset">Remove my entries</button></div>
+<div class="read" id="msg2" role="status"></div></div>
+
+<p class="mut">Legacy-waste stock and target months follow MCD figures reported to Rajya Sabha on 28 Dec 2026 (The Patriot). The report says "million tonnes"; this demo reads them as lakh tonnes, which fits earlier reporting. Verify before official use. Day 1 tonnage (Okhla 60, Bhalswa 80, Ghazipur 140 lakh MT, July 2019) is from the DPCC status report to the National Green Tribunal. Changes after 28 Dec 2026 come from demo data. AQI bands follow India's National AQI categories; methane alert levels are placeholders to agree with site safety staff.</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+const SITES={Okhla:{stock:1788000,target:"2027-04-30",base:16200,fresh:0,tr:30,aqi:165},
+Bhalswa:{stock:2111000,target:"2027-05-31",base:15000,fresh:2400,tr:36,aqi:190},
+Ghazipur:{stock:6636000,target:"2028-04-30",base:17000,fresh:2600,tr:28,aqi:215}};
+const F=[["legacy_mt","Legacy remediated (MT)"],["fresh_mt","Fresh waste dumped (MT)"],["rdf_mt","RDF dispatched (MT)"],["inert_mt","Inert dispatched (MT)"],["compost_mt","Compost dispatched (MT)"],["trommels_active","Trommels active"],["trommels_total","Trommels total"],["op_hours","Operating hours"],["downtime_note","Downtime alert"],["hotspots","Thermal hotspots"],["fire_note","Fire / hotspot note"],["aqi","Perimeter AQI"],["methane_lel","Methane (% LEL)"]];
+const TEXT=["downtime_note","fire_note"],COLS=["date","site",...F.map(f=>f[0])],KEY="dumpsite-demo-v1",LAST="2026-12-28";
+const $=i=>document.getElementById(i),fmt=n=>Math.round(n).toLocaleString("en-IN");
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const iso=d=>d.toISOString().slice(0,10),addDays=(s,n)=>{const d=new Date(s+"T00:00Z");d.setUTCDate(d.getUTCDate()+n);return iso(d)};
+const nice=s=>new Date(s+"T00:00Z").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
+let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const sample={};
+for(const [s,c] of Object.entries(SITES))for(let i=29;i>=0;i--){
+ const date=addDays(LAST,-i),v=a=>Math.round(a*(.85+rnd()*.3));
+ let leg=v(c.base);if(rnd()<.07)leg=Math.round(leg*.25);
+ const down=rnd()<.15,hot=rnd()<.1?1+Math.floor(rnd()*2):0;
+ sample[date+"|"+s]={date,site:s,legacy_mt:leg,fresh_mt:c.fresh?v(c.fresh):0,rdf_mt:v(leg*.2),inert_mt:v(leg*.55),compost_mt:v(leg*.04),
+ trommels_active:c.tr-(down?4:Math.floor(rnd()*3)),trommels_total:c.tr,op_hours:down?11:16+Math.floor(rnd()*4),
+ downtime_note:down?"Trommel line stopped: screen repair (sample)":"",hotspots:hot,fire_note:hot?"Smoke spot doused with soil cover (sample)":"",
+ aqi:v(c.aqi),methane_lel:+(2+rnd()*(s=="Ghazipur"?10:6)).toFixed(1)};
+}
+let mine={};try{mine=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(mine));return true}catch(e){return false}};
+const all=()=>({...sample,...mine});
+let site="All sites",day=LAST;
+const rows=s=>Object.values(all()).filter(r=>r.site==s&&r.date<=day&&r.date>addDays(day,-30)).sort((a,b)=>a.date<b.date?-1:1);
+const rec=(s,d=day)=>all()[d+"|"+s];
+const net=r=>r.legacy_mt-r.fresh_mt;
+function pace(s){const c=SITES[s],r=rows(s).filter(r=>r.date>addDays(day,-7));if(!r.length)return null;
+ const avg=r.reduce((a,x)=>a+net(x),0)/r.length,done=Object.values(all()).filter(x=>x.site==s&&x.date>LAST&&x.date<=day).reduce((a,x)=>a+net(x),0);
+ const later=rows(s).filter(x=>x.date>day&&x.date<=LAST).reduce((a,x)=>a+net(x),0);
+ const stock=c.stock-done+later,need=stock/Math.max(1,(new Date(c.target)-new Date(day))/864e5);return{avg,need,stock}}
+function alerts(r){const a=[];if(r.downtime_note)a.push("Downtime: "+r.downtime_note);
+ if(r.hotspots>0)a.push(r.hotspots+" thermal hotspot(s). "+r.fire_note);
+ if(r.methane_lel>=10)a.push("Methane "+r.methane_lel+"% LEL"+(r.methane_lel>=25?" (critical)":" (above alert level)"));
+ if(r.aqi>200)a.push("Perimeter AQI "+r.aqi+" ("+band(r.aqi)+")");return a}
+const band=a=>a<=50?"Good":a<=100?"Satisfactory":a<=200?"Moderate":a<=300?"Poor":a<=400?"Very poor":"Severe";
+const tile=(l,v,sub,cls="")=>`<div class="tile"><span class="mut">${l}</span><b class="${cls}">${v}</b><span class="mut">${sub}</span></div>`;
+const status=n=>n>0?["▼ Shrinking","good"]:n<0?["▲ Growing","bad"]:["No change",""];
+
+const charts=[];
+function chart(title,data,series,stack){
+ const W=340,H=190,L=34,B=20,T=8,id=charts.length;
+ const tot=data.map(r=>series.map(s=>s.f(r)));
+ let max=Math.max(1,...tot.map(v=>stack?v.reduce((a,b)=>a+b,0):Math.max(...v))),min=Math.min(0,...tot.flat());
+ const step=Math.pow(10,Math.floor(Math.log10(max-min)))/2;max=Math.ceil(max/step)*step;min=Math.floor(min/step)*step;
+ const y=v=>T+(max-v)/(max-min)*(H-T-B),w=(W-L)/data.length;
+ let g="";for(let i=0;i<=4;i++){const v=min+(max-min)*i/4;g+=`<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-5}" y="${y(v)+4}" text-anchor="end">${+(v/1000).toFixed(1)}k</text>`}
+ data.forEach((r,i)=>{let acc=0;series.forEach((s,j)=>{const v=tot[i][j],x=L+i*w+(stack?1:1+j*(w-2)/series.length),bw=stack?w-2:(w-2)/series.length;
+  const a=stack?acc:0,top=y(Math.max(a,a+v)),h=Math.abs(y(a)-y(a+v));acc+=v;
+  g+=`<rect x="${x}" y="${top}" width="${Math.max(1,bw)}" height="${Math.max(0,h-(stack?1:0))}" rx="1.5" fill="${s.color?s.color(v):s.c}"/>`});
+  if(i==0||i==data.length-1||i==Math.floor(data.length/2))g+=`<text x="${L+i*w+w/2}" y="${H-4}" text-anchor="${i==0?"start":i==data.length-1?"end":"middle"}">${nice(r.date).slice(0,-5)}</text>`;
+  g+=`<rect data-i="${i}" x="${L+i*w}" y="0" width="${w}" height="${H}" fill="transparent"/>`});
+ const text=i=>nice(data[i].date)+" · "+series.map((s,j)=>s.n+" "+fmt(tot[i][j])+" MT").join(" · ");
+ charts.push(text);
+ return `<div class="card"><h2>${title}</h2><div class="leg">${series.map(s=>`<span><i style="background:${s.c}"></i>${s.n}</span>`).join("")}</div>
+ <svg viewBox="0 0 ${W} ${H}" data-c="${id}" role="img" aria-label="${title}">${g}</svg><div class="read" id="r${id}">${data.length?text(data.length-1):""}</div></div>`}
+
+
+// mound animation: day 1 (biomining began Oct 2019) shrinking to the selected date
+let raf=0;
+const COL={Okhla:"var(--s1)",Bhalswa:"var(--s2)",Ghazipur:"var(--s3)"};
+const START={Okhla:6000000,Bhalswa:8000000,Ghazipur:14000000}; // July 2019 legacy waste, MT
+const lakh=v=>(v/1e5).toFixed(2)+" lakh MT";
+function mounds(){
+ cancelAnimationFrame(raf);
+ const names=(site=="All sites"?Object.keys(SITES):[site]).filter(s=>pace(s)),box=$("anim");
+ box.hidden=!names.length;if(!names.length)return;
+ const now=names.map(s=>pace(s).stock),max=Math.max(...names.map(s=>START[s]));
+ const W=340,H=188,G=140,w=W/names.length;
+ box.innerHTML=`<h2>Day 1 vs ${nice(day)}</h2><div class="mut">Dashed: day 1 peak (biomining began Oct 2019). Solid: waste left.</div>
+ <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${names.map((s,i)=>`${s}: ${lakh(START[s])} on day 1, ${lakh(now[i])} on ${nice(day)}`).join("; ")}">`+
+ names.map((s,i)=>{const x=w*i+w/2;return`<path id="g${i}" fill="none" stroke="var(--mut)" stroke-dasharray="3 3"/><path id="m${i}" fill="${COL[s]}"/><text x="${x}" y="${G+13}" text-anchor="middle">${s}</text><text x="${x}" y="${G+26}" text-anchor="middle">Day 1: ${(START[s]/1e5).toFixed(0)} lakh</text><text id="v${i}" x="${x}" y="${G+40}" text-anchor="middle" style="fill:var(--ink);font-weight:600"></text>`}).join("")+
+ `<line x1="0" x2="${W}" y1="${G}" y2="${G}" stroke="var(--mut)"/></svg>
+ <div>${names.map((s,i)=>`${s}: <b class="good">${Math.round((1-now[i]/START[s])*100)}% less</b> than day 1`).join("<br>")}</div>
+ <div class="mut">Area follows tonnage, not surveyed shape.</div>`;
+ const shape=(x,v)=>{const k=Math.sqrt(Math.max(0,v)/max),a=k*Math.min(w*.47,150),h=k*125;
+  return`M${x-a} ${G}C${x-a*.65} ${G-h*.15} ${x-a*.45} ${G-h} ${x-a*.12} ${G-h*.93}S${x+a*.2} ${G-h*1.05} ${x+a*.38} ${G-h*.72}S${x+a*.75} ${G-h*.1} ${x+a} ${G}Z`};
+ const draw=t=>names.forEach((s,i)=>{const x=w*i+w/2,v=START[s]+(now[i]-START[s])*t;
+  $("m"+i).setAttribute("d",shape(x,v));$("g"+i).setAttribute("d",shape(x,START[s]));$("v"+i).textContent="Now: "+lakh(v).replace(" MT","")});
+ if(matchMedia("(prefers-reduced-motion: reduce)").matches)return draw(1);
+ // hold day 1 briefly, shrink, hold the current size, repeat
+ let t0;const step=ts=>{t0??=ts;const e=(ts-t0)%6500,t=Math.min(1,Math.max(0,(e-800)/2700));draw(t*t*(3-2*t));raf=requestAnimationFrame(step)};
+ draw(0);raf=requestAnimationFrame(step);
+}
+
+function render(){
+ charts.length=0;let h="";
+ const names=site=="All sites"?Object.keys(SITES):[site],have=names.filter(s=>rec(s));
+ if(!have.length)h=`<div class="card">No report for ${nice(day)} yet.</div>`;
+ else{
+  const sum=k=>have.reduce((a,s)=>a+ +rec(s)[k],0),n=sum("legacy_mt")-sum("fresh_mt"),st=status(n);
+  h+=`<div class="tiles">${tile("Legacy remediated",fmt(sum("legacy_mt")),"MT")}${tile("Fresh waste dumped",fmt(sum("fresh_mt")),"MT")}${tile("Net balance",(n>0?"−":n<0?"+":"")+fmt(Math.abs(n)),"MT · "+st[0],st[1])}${tile("Trommels active",sum("trommels_active")+" / "+sum("trommels_total"),(sum("op_hours")/have.length).toFixed(1)+" operating hrs avg")}</div>`;
+  if(have.length<names.length)h+=`<div class="banner">Totals exclude sites with no report: ${names.filter(s=>!rec(s)).join(", ")}</div>`;
+ }
+ if(site=="All sites"){
+  h+='<div class="grid">'+names.map(s=>{const r=rec(s),p=pace(s);if(!r)return`<div class="card"><h2>${s}</h2>No report yet.</div>`;const st=status(net(r)),ok=p.avg>=p.need,al=alerts(r);
+   return `<div class="card"><h2>${s} <span class="${st[1]}">${st[0]}</span></h2><div>Net <b>${fmt(Math.abs(net(r)))} MT</b></div>
+   <div class="mut">Stock left about ${(p.stock/1e5).toFixed(2)} lakh MT · target ${nice(SITES[s].target).split(" ").slice(1).join(" ")}</div>
+   <div class="${ok?"good":"bad"}">${ok?"✓ On pace":"⚠ Behind pace"}: 7-day avg ${fmt(p.avg)} vs ${fmt(p.need)} MT/day needed</div>
+   <div class="mut">${al.length?"⚠ "+al.length+" alert(s)":"No alerts"}</div><button data-site="${s}">Open ${s}</button></div>`}).join("")+"</div>";
+ }else{
+  const d=rows(site),r=rec(site),p=pace(site);
+  if(p){const ok=p.avg>=p.need;h+=`<div class="card"><b class="${ok?"good":"bad"}">${ok?"✓ On pace":"⚠ Behind pace"}</b> — 7-day average net ${fmt(p.avg)} MT/day; ${fmt(p.need)} MT/day needed to clear about ${(p.stock/1e5).toFixed(2)} lakh MT by ${nice(SITES[site].target)}.</div>`}
+  if(r){const al=alerts(r);h+=`<div class="grid"><div class="card"><h2>Alerts</h2>${al.length?"<ul>"+al.map(a=>`<li>⚠ ${esc(a)}</li>`).join("")+"</ul>":"No alerts."}</div>
+   <div class="card"><h2>Safety and environment</h2>Thermal hotspots: <b>${r.hotspots}</b><br>Perimeter AQI: <b>${r.aqi}</b> (${band(r.aqi)})<br>Methane: <b>${r.methane_lel}% LEL</b></div></div>
+   <div class="tiles">${tile("RDF dispatched",fmt(r.rdf_mt),"MT")}${tile("Inert dispatched",fmt(r.inert_mt),"MT")}${tile("Compost dispatched",fmt(r.compost_mt),"MT")}</div>`}
+  if(d.length){
+   h+=chart("Remediated vs fresh waste, 30 days",d,[{n:"Remediated",c:"var(--s1)",f:r=>+r.legacy_mt},{n:"Fresh",c:"var(--s2)",f:r=>+r.fresh_mt}]);
+   h+=chart("Daily dispatch, 30 days",d,[{n:"RDF",c:"var(--s1)",f:r=>+r.rdf_mt},{n:"Inert",c:"var(--s2)",f:r=>+r.inert_mt},{n:"Compost",c:"var(--s3)",f:r=>+r.compost_mt}],true);
+   const log=d.filter(r=>r.hotspots>0||r.downtime_note).reverse();
+   h+=`<div class="card"><h2>Fire and downtime log, 30 days</h2>${log.length?"<ul>"+log.map(r=>`<li><b>${nice(r.date)}</b>: ${esc([r.hotspots>0?r.hotspots+" hotspot(s). "+r.fire_note:"",r.downtime_note].filter(Boolean).join(" · "))}</li>`).join("")+"</ul>":"Nothing logged."}</div>
+   <details class="card"><summary>Daily table</summary><div class="scroll"><table><tr><th>Date</th><th>Remediated</th><th>Fresh</th><th>Net</th><th>AQI</th><th>Methane %LEL</th></tr>${[...d].reverse().map(r=>`<tr><td>${nice(r.date)}</td><td>${fmt(r.legacy_mt)}</td><td>${fmt(r.fresh_mt)}</td><td>${fmt(net(r))}</td><td>${r.aqi}</td><td>${r.methane_lel}</td></tr>`).join("")}</table></div></details>`}
+ }
+ $("view").innerHTML=h;
+ mounds();
+ $("tabs").innerHTML=["All sites",...Object.keys(SITES)].map(s=>`<button data-site="${s}" aria-pressed="${s==site}">${s}</button>`).join("");
+ const dates=[...new Set(Object.values(all()).map(r=>r.date))].sort().reverse().slice(0,60);
+ $("day").innerHTML=dates.map(d=>`<option value="${d}"${d==day?" selected":""}>${nice(d)}</option>`).join("");
+}
+document.addEventListener("click",e=>{const b=e.target.closest("[data-site]");if(b){site=b.dataset.site;if(site!="All sites")$("f").elements.site.value=site;render();scrollTo(0,0)}});
+const point=e=>{const t=e.target,s=t.closest&&t.closest("svg[data-c]");if(s&&t.dataset.i!=null)$("r"+s.dataset.c).textContent=charts[s.dataset.c](+t.dataset.i)};
+document.addEventListener("pointerover",point);document.addEventListener("click",point);
+$("day").onchange=e=>{day=e.target.value;render()};
+
+// entry validator
+function clean(o){
+ if(!/^\d{4}-\d\d-\d\d$/.test(o.date)||isNaN(new Date(o.date))||addDays(o.date,0)!=o.date)return"date must be YYYY-MM-DD";
+ if(!SITES[o.site])return"site must be Okhla, Bhalswa or Ghazipur";
+ const r={date:o.date,site:o.site};
+ for(const [k,l] of F){const v=String(o[k]??"").trim();if(TEXT.includes(k)){r[k]=v.slice(0,200);continue}
+  if(v===""||!isFinite(v)||+v<0)return l+" needs a number, 0 or more";r[k]=+v}
+ if(r.trommels_active>r.trommels_total)return"active trommels exceed total";
+ if(r.op_hours>24)return"operating hours exceed 24";
+ return r}
+$("f").innerHTML=`<label>Date<input type="date" name="date" id="e_date" value="2026-12-29" required></label><label>Site<select name="site" id="e_site">${Object.keys(SITES).map(s=>`<option>${s}</option>`).join("")}</select></label>`+
+F.map(([k,l])=>`<label>${l}<input name="${k}" id="e_${k}" ${TEXT.includes(k)?'maxlength="200"':'type="number" min="0" step="any" required'}></label>`).join("")+'<button class="pri">Save report</button>';
+$("f").onsubmit=e=>{e.preventDefault();const r=clean(Object.fromEntries(new FormData(e.target)));
+ if(typeof r=="string"){$("msg").textContent="Not saved: "+r;return}
+ mine[r.date+"|"+r.site]=r;const ok=save();day=r.date;site=r.site;render();
+ $("msg").textContent=(ok?"Saved: ":"Shown for this visit only (browser storage unavailable): ")+r.site+", "+nice(r.date)};
+
+async function out(filename,data){
+ try{if(window.claude){const d=await claude.use("downloads");if(!d){$("msg2").textContent="Downloads are not available in this view.";return}await d.save({filename,data})}
+ else{const a=document.createElement("a");a.href=URL.createObjectURL(data);a.download=filename;a.click()}}
+ catch(e){$("msg2").textContent="Download was not completed."}}
+const cell=v=>{v=String(v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return /[",\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+const toCSV=(cols,list)=>new Blob([[cols,...list.map(r=>cols.map(c=>r[c]??""))].map(a=>a.map(cell).join(",")).join("\r\n")],{type:"text/csv"});
+const scope=()=>site=="All sites"?Object.keys(SITES):[site];
+$("csv").onclick=()=>out("dumpsite-report-"+day+".csv",toCSV([...COLS,"data_type"],scope().flatMap(rows).map(r=>({...r,data_type:mine[r.date+"|"+r.site]?"entered in demo":"SAMPLE"}))));
+$("pdf").onclick=()=>{if(!window.jspdf){$("msg2").textContent="PDF library did not load. Use CSV export.";return}
+ const p=new jspdf.jsPDF();let y=16;const line=(t,s=10)=>{p.setFontSize(s);for(const l of p.splitTextToSize(t,180)){if(y>282){p.addPage();y=16}p.text(l,14,y);y+=s*.55}};
+ line("Dumpsite daily summary - "+nice(day),15);line("PILOT DEMO. Contains SAMPLE data. Not an official MCD report.");y+=4;
+ for(const s of scope()){const r=rec(s);line(s,13);if(!r){line("No report.");continue}const q=pace(s);
+  for(const [k,l] of F)if(r[k]!=="")line(l+": "+r[k]);
+  line("Net balance (remediated minus fresh): "+fmt(net(r))+" MT");line("7-day average net "+fmt(q.avg)+" MT/day; needed "+fmt(q.need)+" MT/day");y+=4}
+ out("dumpsite-summary-"+day+".pdf",p.output("blob"))};
+$("reset").onclick=()=>{mine={};save();day=LAST;render();$("msg2").textContent="Back to sample data."};
+render();
+</script>
+</body>
+</html>
